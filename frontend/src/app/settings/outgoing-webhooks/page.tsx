@@ -77,6 +77,7 @@ const EVENT_TYPES: WebhookEventType[] = [
   "deleted",
   "review_requested",
   "commented",
+  "reminder",
 ];
 
 const VERB_LABELS: Record<WebhookEventType, string> = {
@@ -88,6 +89,7 @@ const VERB_LABELS: Record<WebhookEventType, string> = {
   deleted: "Deleted",
   review_requested: "Review requested",
   commented: "Commented",
+  reminder: "Reminder",
 };
 
 const STATUS_DOT: Record<WebhookDeliveryStatus, string> = {

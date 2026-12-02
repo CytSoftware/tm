@@ -10,7 +10,8 @@ recurring generator) calls after a mutation. It:
 3. Pushes each notification to the recipient's personal Channels group
    (``user_<id>``) so an open browser tab updates live.
 4. For ``verb == "assigned"``, fires an email via useSend (best-effort),
-   plus a Web Push if the task sits in a Todo column.
+   plus a Web Push if the task sits in a Todo column. ``reminder`` (the
+   automatic deadline reminders, :mod:`apps.tasks.reminders`) always gets one.
 5. Dispatches any matching outbound webhook endpoints for the interested
    users (:func:`apps.webhooks.dispatch.dispatch_task_webhooks`). This runs
    even when the recipient set ends up empty — an ``include_self`` endpoint
@@ -45,6 +46,14 @@ logger = logging.getLogger(__name__)
 
 # Only these verbs trigger the assignment email — the rest are WS/DB only.
 _EMAIL_VERBS = {"assigned"}
+
+
+def due_phrase(days_left: int) -> str:
+    if days_left == 0:
+        return "is due today"
+    if days_left == 1:
+        return "is due tomorrow"
+    return f"is due in {days_left} days"
 
 
 def user_group_name(user_id: int) -> str:
@@ -163,12 +172,17 @@ def _notify_task_event(
     )
 
     # Push is deliberately narrow: a phone buzz only for work that is ready to
-    # start, not backlog grooming or a reassignment mid-flight.
-    push_it = (
+    # start (not backlog grooming or a reassignment mid-flight), or for a
+    # reminder the recipient asked for.
+    push_title = None
+    if verb == NotificationVerb.REMINDER:
+        push_title = f"{task.key} {due_phrase((payload or {}).get('days_left', 0))}"
+    elif (
         verb == NotificationVerb.ASSIGNED
         and task.column_id is not None
         and task.column.kind == ColumnKind.TODO
-    )
+    ):
+        push_title = f"Assigned: {task.key}"
 
     for n, recipient in zip(created, unique_recipients):
         ws_payload = {
@@ -195,12 +209,12 @@ def _notify_task_event(
                 project_name=task.project.name if task.project_id else None,
             )
 
-        if push_it:
+        if push_title:
             from .push import send_push
 
             send_push(
                 user_id=recipient.id,
-                title=f"Assigned: {n.task_key}",
+                title=push_title,
                 body=n.task_title,
                 url=f"/board?task={n.task_key}",
             )

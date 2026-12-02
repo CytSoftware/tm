@@ -14,6 +14,7 @@
 import { useRouter } from "next/navigation";
 import {
   Bell,
+  BellRing,
   CheckCircle2,
   Eye,
   type LucideIcon,
@@ -85,6 +86,12 @@ export function NotificationRow({
       </div>
     </button>
   );
+}
+
+function dueIn(days: number): string {
+  if (days === 0) return "is due today";
+  if (days === 1) return "is due tomorrow";
+  return `is due in ${days} days`;
 }
 
 export function describeNotification(n: Notification): {
@@ -184,6 +191,19 @@ export function describeNotification(n: Notification): {
                 · “{n.payload.excerpt}”
               </span>
             )}
+          </>
+        ),
+      };
+    case "reminder":
+      return {
+        Icon: BellRing,
+        text: (
+          <>
+            {keyEl}{" "}
+            <strong className="font-medium">
+              {dueIn(n.payload.days_left ?? 0)}
+            </strong>
+            {n.task_title && <> · {n.task_title}</>}
           </>
         ),
       };
