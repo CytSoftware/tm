@@ -28,6 +28,7 @@ from django.conf import settings
 from django.db import models, transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from django.core.validators import RegexValidator
 
@@ -311,6 +312,15 @@ class Task(TimestampedModel):
         ),
     )
     due_at = models.DateTimeField(null=True, blank=True)
+    deadline_reminded_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=(
+            "Deadline reminder stages at or before this instant are handled. "
+            "Reset to now whenever due_at changes; see apps.tasks.reminders."
+        ),
+    )
 
     class Meta:
         ordering = ["project_id", "column_id", "position", "id"]
@@ -323,7 +333,29 @@ class Task(TimestampedModel):
     def __str__(self) -> str:  # pragma: no cover
         return f"{self.key} {self.title}"
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        obj = super().from_db(db, field_names, values)
+        obj._loaded_due_at = obj.__dict__.get("due_at")
+        return obj
+
+    def _rearm_deadline_reminders(self, kwargs) -> None:
+        """A new or moved deadline skips reminder stages that are already past,
+        so a task due in 4 days never gets its 10- and 5-day reminders."""
+        if "due_at" not in self.__dict__:  # deferred: not being saved
+            return
+        if self.due_at == getattr(self, "_loaded_due_at", None):
+            return
+        fields = kwargs.get("update_fields")
+        if fields is not None:
+            if "due_at" not in fields:
+                return
+            kwargs["update_fields"] = {*fields, "deadline_reminded_until"}
+        self.deadline_reminded_until = timezone.now()
+        self._loaded_due_at = self.due_at
+
     def save(self, *args, **kwargs):
+        self._rearm_deadline_reminders(kwargs)
         # Generate the human-readable key the first time the row is saved.
         if self._state.adding and not self.key:
             with transaction.atomic():
@@ -898,6 +930,7 @@ class NotificationVerb(models.TextChoices):
     DELETED = "deleted", "Deleted"
     REVIEW_REQUESTED = "review_requested", "Review requested"
     COMMENTED = "commented", "Commented"
+    REMINDER = "reminder", "Reminder"
 
 
 class Notification(models.Model):

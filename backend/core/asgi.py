@@ -252,7 +252,20 @@ async def _handle_mcp(scope, receive, send):
 # Top-level ASGI application
 # ---------------------------------------------------------------------------
 
+#: The reminder scanner (see ``apps.tasks.reminders``). Started on the first
+#: request because Daphne sends no lifespan event; held so it isn't collected.
+# ponytail: a cold process sends no reminders until something hits it — the
+# frontend's sockets and health checks reconnect within seconds of a deploy.
+_reminder_task = None
+
+
 async def application(scope, receive, send):
+    global _reminder_task
+    if _reminder_task is None:
+        from apps.tasks.reminders import run_reminder_loop
+
+        _reminder_task = asyncio.create_task(run_reminder_loop())
+
     scope_type = scope["type"]
     path = scope.get("path", "")
 

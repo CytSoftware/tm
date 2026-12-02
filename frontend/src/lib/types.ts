@@ -647,7 +647,8 @@ export type NotificationVerb =
   | "completed"
   | "deleted"
   | "review_requested"
-  | "commented";
+  | "commented"
+  | "reminder";
 
 /** Minimal actor shape the notification serializer embeds — not the full
  *  `User` (no email/avatar). `null` means a system-generated event (e.g. the
@@ -671,6 +672,9 @@ export type NotificationPayload = {
   /** `commented`: the comment and a one-line preview. */
   comment_id?: number;
   excerpt?: string;
+  /** `reminder`: days until the deadline (0 = today) and the deadline. */
+  days_left?: number;
+  due_at?: string;
 };
 
 export type Notification = {
