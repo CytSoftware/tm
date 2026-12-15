@@ -1,13 +1,13 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { login } from "@/lib/auth";
+import { fetchMe, login } from "@/lib/auth";
 import { meKey } from "@/lib/query-keys";
 
 /**
@@ -40,29 +40,41 @@ function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
+  // If there's a `next` URL (e.g. from an OAuth authorize redirect), send the
+  // user back there. Only allow URLs on the same root domain to prevent
+  // open-redirect attacks.
+  function goNext() {
+    const next = searchParams.get("next");
+    if (next) {
+      try {
+        const url = new URL(next, window.location.origin);
+        const isAllowed =
+          url.hostname === window.location.hostname ||
+          url.hostname.endsWith(".cytsoftware.com");
+        if (isAllowed) {
+          window.location.href = url.toString();
+          return;
+        }
+      } catch {
+        // Fall through to default redirect
+      }
+    }
+    router.replace("/board");
+  }
+
+  // A still-valid session skips the form: landing here doesn't mean the
+  // session ended (a backend blip during a deploy used to bounce everyone).
+  const meQuery = useQuery({ queryKey: meKey(), queryFn: fetchMe });
+  const signedIn = !!meQuery.data;
+  useEffect(() => {
+    if (signedIn) goNext();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per sign-in
+  }, [signedIn]);
+
   const mutation = useMutation({
     mutationFn: () => login(username, password),
-    onSuccess: async (user) => {
+    onSuccess: (user) => {
       queryClient.setQueryData(meKey(), user);
-      // If there's a `next` URL (e.g. from an OAuth authorize redirect),
-      // send the user back there after login. Only allow URLs to the
-      // same root domain to prevent open-redirect attacks.
-      const next = searchParams.get("next");
-      if (next) {
-        try {
-          const url = new URL(next, window.location.origin);
-          const isAllowed =
-            url.hostname === window.location.hostname ||
-            url.hostname.endsWith(".cytsoftware.com");
-          if (isAllowed) {
-            window.location.href = url.toString();
-            return;
-          }
-        } catch {
-          // Fall through to default redirect
-        }
-      }
-      router.replace("/board");
     },
   });
 
