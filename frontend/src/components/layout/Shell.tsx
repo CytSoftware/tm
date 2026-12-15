@@ -15,6 +15,7 @@ import { usePalette } from "@/lib/palette";
 import type { Me } from "@/lib/types";
 import { useSidebar } from "@/lib/sidebar-state";
 import { TaskDialogProvider, useTaskDialog } from "@/lib/task-dialog";
+import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { prependNotification } from "@/hooks/use-notifications";
 import { Sidebar } from "./Sidebar";
@@ -104,8 +105,9 @@ export function Shell({ children }: { children: ReactNode }) {
     queryFn: fetchMe,
   });
 
-  const needsLogin =
-    !meQuery.isLoading && (meQuery.data === null || meQuery.isError);
+  // Only a 401/403 (fetchMe -> null) means "log in". A timeout or 5xx keeps
+  // the session: with data, the app stays up; without, it shows a retry.
+  const needsLogin = !meQuery.isLoading && meQuery.data === null;
 
   useEffect(() => {
     if (!needsLogin || pathname === "/login") return;
@@ -159,6 +161,23 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
       <div className="h-dvh flex items-center justify-center">
         <div className="size-4 rounded-full border-2 border-muted-foreground/30 border-t-foreground animate-spin" />
+      </div>
+    );
+  }
+
+  if (meQuery.isError && meQuery.data === undefined) {
+    return (
+      <div className="h-dvh flex flex-col items-center justify-center gap-2 text-[13px] text-muted-foreground">
+        Couldn&apos;t reach the server.
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 text-[12px]"
+          disabled={meQuery.isFetching}
+          onClick={() => void meQuery.refetch()}
+        >
+          {meQuery.isFetching ? "Retrying…" : "Retry"}
+        </Button>
       </div>
     );
   }

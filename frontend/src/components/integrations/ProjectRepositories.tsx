@@ -34,7 +34,7 @@ export function ProjectRepositories({ projectId, legacyRepo }: { projectId: numb
   const key = projectRepositoriesKey(projectId);
   const available = useQuery({
     queryKey: githubRepositoriesKey(),
-    queryFn: () => apiFetch<Repositories>("/api/integrations/github/repositories/"),
+    queryFn: () => apiFetch<Repositories>("/api/integrations/github/repositories/", { timeoutMs: 0 }),
     retry: false,
   });
   const linked = useQuery({ queryKey: key, queryFn: () => apiFetch<Repositories>(path) });
@@ -57,7 +57,7 @@ export function ProjectRepositories({ projectId, legacyRepo }: { projectId: numb
     setRefreshing(true);
     setRefreshError(null);
     try {
-      const data = await apiFetch<Repositories>("/api/integrations/github/repositories/?refresh=true");
+      const data = await apiFetch<Repositories>("/api/integrations/github/repositories/?refresh=true", { timeoutMs: 0 });
       qc.setQueryData(githubRepositoriesKey(), data);
     } catch (error) {
       setRefreshError(error);

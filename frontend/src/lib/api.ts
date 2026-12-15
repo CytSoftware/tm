@@ -6,6 +6,8 @@
  * - CSRF token is read from the `csrftoken` cookie (seeded by `/api/auth/csrf/`)
  *   and attached to unsafe methods.
  * - Errors throw a typed `ApiError` so TanStack Query can surface them.
+ * - Reads time out (`READ_TIMEOUT_MS`): a request that never settles would
+ *   otherwise leave its query loading forever, with no error to show.
  */
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -31,16 +33,23 @@ function getCookie(name: string): string | null {
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/** Default timeout for GETs. Writes and uploads have none — they can be slow
+ *  legitimately, and aborting one wouldn't undo it server-side. */
+const READ_TIMEOUT_MS = 30_000;
+
 type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
+  /** Abort after this many ms (0 = never). Defaults to `READ_TIMEOUT_MS`
+   *  for GETs, none otherwise. */
+  timeoutMs?: number;
 };
 
 export async function apiFetch<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { body, query, headers, ...rest } = options;
+  const { body, query, headers, timeoutMs, signal, ...rest } = options;
   const method = (rest.method ?? "GET").toUpperCase();
 
   let url = API_URL + path;
@@ -68,36 +77,50 @@ export async function apiFetch<T>(
     if (csrf) mergedHeaders.set("X-CSRFToken", csrf);
   }
 
-  const response = await fetch(url, {
-    ...rest,
-    method,
-    credentials: "include",
-    headers: mergedHeaders,
-    body:
-      body === undefined
-        ? undefined
-        : isFormData
-          ? (body as FormData)
-          : JSON.stringify(body),
-  });
+  const timeout = timeoutMs ?? (method === "GET" ? READ_TIMEOUT_MS : 0);
+  const signals = [signal, timeout ? AbortSignal.timeout(timeout) : null]
+    .filter((s): s is AbortSignal => s != null);
 
-  if (!response.ok) {
-    let payload: unknown = null;
-    try {
-      payload = await response.json();
-    } catch {
-      // body was not JSON
+  try {
+    const response = await fetch(url, {
+      ...rest,
+      method,
+      credentials: "include",
+      headers: mergedHeaders,
+      // The timeout also covers reading the body: a stalled stream aborts.
+      signal: signals.length ? AbortSignal.any(signals) : undefined,
+      body:
+        body === undefined
+          ? undefined
+          : isFormData
+            ? (body as FormData)
+            : JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        // body was not JSON
+      }
+      throw new ApiError(
+        `API ${method} ${path} failed with ${response.status}`,
+        response.status,
+        payload,
+      );
     }
-    throw new ApiError(
-      `API ${method} ${path} failed with ${response.status}`,
-      response.status,
-      payload,
-    );
+
+    if (response.status === 204) return undefined as T;
+
+    return (await response.json()) as T;
+  } catch (e) {
+    // Only our timer aborts with a TimeoutError; a caller abort stays an AbortError.
+    if (e instanceof DOMException && e.name === "TimeoutError") {
+      throw new ApiError(`API ${method} ${path} timed out`, 0, null);
+    }
+    throw e;
   }
-
-  if (response.status === 204) return undefined as T;
-
-  return (await response.json()) as T;
 }
 
 /** Call once on boot to seed the csrftoken cookie. */

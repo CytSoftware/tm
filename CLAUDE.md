@@ -182,7 +182,7 @@ Mowafeq's in-app feedback creates tasks here. `POST /api/external/tasks/` (`apps
 
 ### Frontend data flow
 
-`frontend/src/lib/api.ts` — `apiFetch` wrapper that auto-attaches the `csrftoken` cookie on unsafe methods and uses `credentials: "include"` throughout. Seed the CSRF cookie once on boot via `ensureCsrfCookie()` → `/api/auth/csrf/`.
+`frontend/src/lib/api.ts` — `apiFetch` wrapper that auto-attaches the `csrftoken` cookie on unsafe methods and uses `credentials: "include"` throughout. Seed the CSRF cookie once on boot via `ensureCsrfCookie()` → `/api/auth/csrf/`. GETs abort after 30s (`READ_TIMEOUT_MS`, override per call with `timeoutMs`, `0` = never) and throw an `ApiError` with status `0`, so a request that never settles surfaces as a query error instead of an endless spinner; writes have no timeout. Every view that renders a query's loading state should render its error state too (message + retry).
 
 `frontend/src/app/providers.tsx` — wraps the tree in `ThemeProvider`, a single `QueryClient` with `staleTime: 30s` / `refetchOnWindowFocus: false`, `ActiveProjectProvider`, and `TooltipProvider`. Query keys live in `frontend/src/lib/query-keys.ts`.
 
