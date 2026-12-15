@@ -57,6 +57,18 @@ export function ActivityFeed() {
           <div className="grid place-items-center py-12">
             <div className="size-4 rounded-full border-2 border-muted-foreground/30 border-t-foreground animate-spin" />
           </div>
+        ) : query.isError && notifications.length === 0 ? (
+          <div className="py-10 px-6 text-center text-[12px] text-destructive">
+            Couldn&apos;t load activity.
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-1 h-6 px-2 text-[11px]"
+              onClick={() => void query.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
         ) : notifications.length === 0 ? (
           <div className="py-10 px-6 text-center text-[12px] text-muted-foreground">
             You&apos;re all caught up.

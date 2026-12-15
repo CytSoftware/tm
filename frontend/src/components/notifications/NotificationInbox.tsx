@@ -139,7 +139,21 @@ export function NotificationInbox({ variant, onNavigate }: Props) {
             </div>
           )}
 
-          {!query.isLoading && notifications.length === 0 && (
+          {query.isError && notifications.length === 0 && (
+            <div className="px-3 py-8 text-center text-[12px] text-destructive">
+              Couldn&apos;t load your inbox.
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-1 h-6 px-2 text-[11px]"
+                onClick={() => void query.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {!query.isLoading && !query.isError && notifications.length === 0 && (
             <div className="px-3 py-10 text-center">
               <p className="text-[13px] font-medium text-foreground">
                 You&apos;re all caught up

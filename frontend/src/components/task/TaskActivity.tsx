@@ -108,6 +108,8 @@ export function TaskActivity({
   }, [entries.length]);
 
   const loading = comments.isLoading || transitions.isLoading;
+  // A failed read must not look like an endless (or empty) load.
+  const failed = [comments, transitions].filter((q) => q.isError);
 
   return (
     <>
@@ -120,6 +122,19 @@ export function TaskActivity({
       >
         {loading && (
           <p className="text-[12px] text-muted-foreground">Loading...</p>
+        )}
+        {!loading && failed.length > 0 && (
+          <p className="flex items-center gap-1.5 text-[12px] text-destructive">
+            Couldn&apos;t load activity.
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-5 px-1.5 text-[11px] tap-target"
+              onClick={() => failed.forEach((q) => void q.refetch())}
+            >
+              Retry
+            </Button>
+          </p>
         )}
         {entries.map((e) =>
           e.kind === "event" ? (
