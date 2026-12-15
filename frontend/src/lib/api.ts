@@ -78,17 +78,8 @@ export async function apiFetch<T>(
   }
 
   const timeout = timeoutMs ?? (method === "GET" ? READ_TIMEOUT_MS : 0);
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = timeout
-    ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeout)
-    : null;
-  const forwardAbort = () => controller.abort(signal?.reason);
-  if (signal?.aborted) forwardAbort();
-  else signal?.addEventListener("abort", forwardAbort, { once: true });
+  const signals = [signal, timeout ? AbortSignal.timeout(timeout) : null]
+    .filter((s): s is AbortSignal => s != null);
 
   try {
     const response = await fetch(url, {
@@ -96,7 +87,8 @@ export async function apiFetch<T>(
       method,
       credentials: "include",
       headers: mergedHeaders,
-      signal: controller.signal,
+      // The timeout also covers reading the body: a stalled stream aborts.
+      signal: signals.length ? AbortSignal.any(signals) : undefined,
       body:
         body === undefined
           ? undefined
@@ -123,14 +115,11 @@ export async function apiFetch<T>(
 
     return (await response.json()) as T;
   } catch (e) {
-    // The timer also covers the body: a stalled stream aborts the read.
-    if (timedOut) {
+    // Only our timer aborts with a TimeoutError; a caller abort stays an AbortError.
+    if (e instanceof DOMException && e.name === "TimeoutError") {
       throw new ApiError(`API ${method} ${path} timed out`, 0, null);
     }
     throw e;
-  } finally {
-    if (timer) clearTimeout(timer);
-    signal?.removeEventListener("abort", forwardAbort);
   }
 }
 

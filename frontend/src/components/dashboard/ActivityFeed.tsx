@@ -64,9 +64,10 @@ export function ActivityFeed() {
               variant="ghost"
               size="sm"
               className="ml-1 h-6 px-2 text-[11px]"
+              disabled={query.isFetching}
               onClick={() => void query.refetch()}
             >
-              Retry
+              {query.isFetching ? "Retrying…" : "Retry"}
             </Button>
           </div>
         ) : notifications.length === 0 ? (
@@ -91,7 +92,11 @@ export function ActivityFeed() {
                   onClick={() => query.fetchNextPage()}
                   disabled={query.isFetchingNextPage}
                 >
-                  {query.isFetchingNextPage ? "Loading…" : "Show more"}
+                  {query.isFetchingNextPage
+                    ? "Loading…"
+                    : query.isFetchNextPageError
+                      ? "Couldn’t load more. Retry"
+                      : "Show more"}
                 </Button>
               </div>
             )}

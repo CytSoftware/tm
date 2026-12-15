@@ -10,6 +10,7 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ActiveProjectProvider } from "@/lib/active-project";
+import { ApiError } from "@/lib/api";
 import { PaletteProvider } from "@/lib/palette";
 import { SidebarProvider } from "@/lib/sidebar-state";
 
@@ -21,7 +22,10 @@ export function Providers({ children }: { children: ReactNode }) {
           queries: {
             staleTime: 30_000,
             refetchOnWindowFocus: false,
-            retry: 1,
+            // A timed-out read (status 0) already waited READ_TIMEOUT_MS;
+            // retrying it would double the wait before the error shows.
+            retry: (count, error) =>
+              count < 1 && !(error instanceof ApiError && error.status === 0),
           },
         },
       }),

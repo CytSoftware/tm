@@ -42,7 +42,7 @@ export default function ReviewsPage() {
     setRefreshingManually(true);
     setRefreshError("");
     try {
-      const data = await apiFetch<PullRequestResponse>("/api/integrations/github/pull-requests/?refresh=true");
+      const data = await apiFetch<PullRequestResponse>("/api/integrations/github/pull-requests/?refresh=true", { timeoutMs: 0 });
       queryClient.setQueryData(githubPullRequestsKey(), data);
       await meQuery.refetch();
     } catch (error) {

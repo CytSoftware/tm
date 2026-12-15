@@ -7,7 +7,7 @@ export function usePullRequestsQuery(enabled = true) {
   return useQuery({
     enabled,
     queryKey: githubPullRequestsKey(),
-    queryFn: () => apiFetch<PullRequestResponse>("/api/integrations/github/pull-requests/"),
+    queryFn: () => apiFetch<PullRequestResponse>("/api/integrations/github/pull-requests/", { timeoutMs: 0 }),
     refetchInterval: 60_000,
   });
 }

@@ -146,9 +146,10 @@ export function NotificationInbox({ variant, onNavigate }: Props) {
                 variant="ghost"
                 size="sm"
                 className="ml-1 h-6 px-2 text-[11px]"
+                disabled={query.isFetching}
                 onClick={() => void query.refetch()}
               >
-                Retry
+                {query.isFetching ? "Retrying…" : "Retry"}
               </Button>
             </div>
           )}
@@ -184,7 +185,11 @@ export function NotificationInbox({ variant, onNavigate }: Props) {
                 onClick={() => query.fetchNextPage()}
                 disabled={query.isFetchingNextPage}
               >
-                {query.isFetchingNextPage ? "Loading…" : "Show more"}
+                {query.isFetchingNextPage
+                    ? "Loading…"
+                    : query.isFetchNextPageError
+                      ? "Couldn’t load more. Retry"
+                      : "Show more"}
               </Button>
             </div>
           )}
