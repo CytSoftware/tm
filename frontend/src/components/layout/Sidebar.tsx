@@ -34,6 +34,7 @@ import {
   Repeat,
   Sparkles,
   Target,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -334,6 +335,7 @@ export function Sidebar({ user, mobile, onClose }: SidebarProps) {
             }
           >
             {link("/routines", "Routines", Repeat)}
+            {link("/automations", "Automations", Workflow)}
             {link("/services", "Services", Boxes)}
             {monitoringSources.length > 0 &&
               link("/monitoring", "Monitoring", Activity, {
