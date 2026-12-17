@@ -8,21 +8,27 @@ automation: it shows whatever events arrive, grouped by automation and run, at
 
 ## 1. Token
 
-One shared secret, set on **both** sides:
+Events are authenticated with a TM **personal access token** and act as that
+token's user (today: Ali). There is no shared secret and no TM env var.
 
-- TM backend: environment variable `AUTOMATIONS_TOKEN` (Dokploy → the backend
-  app → Environment). Empty or unset = the endpoint refuses every event (401).
-- The runner: the same value, e.g. a GitHub Actions secret exposed as
-  `TM_AUTOMATIONS_TOKEN`, plus `TM_URL=https://tm-api.cytsoftware.com`.
+1. In TM, signed in as that user: **Settings → Connections → Personal access
+   tokens → New token**. Name it `cyt-automations`, pick an expiry (or
+   "Never expires"), and keep **Allow changes (write access)** checked — a
+   read-only token is refused. The token (`cyt_mcp_…`) is shown once; copy it.
+2. The user must hold the **operations** permission (staff always do; for
+   anyone else, staff grant it on **Settings → Access**). Without it every
+   event answers 403.
+3. Store it in **Infisical**, project **cyt-automations**, as `TM_TOKEN`, next
+   to `TM_URL=https://tm-api.cytsoftware.com`. Never commit it.
 
-Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-Rotating it means changing both and redeploying the backend.
+To rotate: create a new token, update `TM_TOKEN` in Infisical, then revoke the
+old one on the same Settings page. Revoking takes effect immediately.
 
 ## 2. Send an event
 
 ```
 POST /api/automations/events/
-Authorization: Bearer <AUTOMATIONS_TOKEN>
+Authorization: Bearer <TM_TOKEN>        # cyt_mcp_…, write scope
 Content-Type: application/json
 ```
 
@@ -59,7 +65,10 @@ Unknown fields are ignored.
   `{"automation": "mowafeq-release", "run_id": "49935341354", "number": 4, "status": "running", "step": {"name": "whats-new", "order": 1, "status": "running"}}`
   (`step` only for step events).
 - `400` — bad input, not stored: `{"detail": "status: \"bogus\" is not a valid choice.", "errors": {"status": ["…"]}}`.
-- `401` — missing or wrong token, or `AUTOMATIONS_TOKEN` unset on TM.
+- `401` — missing, invalid, expired, revoked or read-only token (or not a `cyt_mcp_…` token).
+- `403` — the token's user lacks the `operations` permission.
+
+A browser session cannot post events: the endpoint accepts personal access tokens only.
 
 A reporting failure should never fail the automation itself: log it and carry on.
 
@@ -98,7 +107,7 @@ def tm_event(type_, automation, **fields):
     req = urllib.request.Request(
         f"{os.environ['TM_URL']}/api/automations/events/",
         data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {os.environ['TM_AUTOMATIONS_TOKEN']}",
+        headers={"Authorization": f"Bearer {os.environ['TM_TOKEN']}",
                  "Content-Type": "application/json"},
     )
     try:

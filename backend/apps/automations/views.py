@@ -1,11 +1,8 @@
-"""``POST /api/automations/events/`` (bearer token) and the read API the
-``/automations`` pages use (normal session auth, ``operations`` module)."""
+"""``POST /api/automations/events/`` (personal access token) and the read API
+the ``/automations`` pages use (normal session auth, ``operations`` module)."""
 
 from __future__ import annotations
 
-import hmac
-
-from django.conf import settings
 from django.db.models import Count, OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, permissions, viewsets
@@ -13,6 +10,9 @@ from rest_framework.decorators import action
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.mcp_server.rest_auth import PatAuthentication
+from apps.tasks.access import has_module
 
 from . import services
 from .models import Automation, AutomationRun, AutomationStep
@@ -23,31 +23,32 @@ from .serializers import (
 )
 
 
-def _token_ok(request) -> bool:
-    expected = getattr(settings, "AUTOMATIONS_TOKEN", "") or ""
-    if not expected:
-        return False  # unset = endpoint closed, not open
-    header = request.headers.get("Authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return False
-    return hmac.compare_digest(token.strip().encode(), expected.encode())
+class HasOperations(permissions.BasePermission):
+    """The token's user needs the ``operations`` module, like the read API.
+
+    ``PatAuthentication`` views must scope themselves: ``ModuleAccessMiddleware``
+    never sees a bearer user (see ``apps.mcp_server.rest_auth``).
+    """
+
+    message = "This token's user needs the operations permission."
+
+    def has_permission(self, request, view):
+        return has_module(request.user, "operations")
 
 
 class AutomationEventView(APIView):
-    """One event per request. Answers the run as TM now sees it."""
+    """One event per request, as the personal access token's user.
 
-    # No session auth (so no CSRF): the shared AUTOMATIONS_TOKEN is the gate.
-    authentication_classes: list = []
-    permission_classes = [permissions.AllowAny]
+    PAT only (``cyt_mcp_…`` with ``write``): no session auth, so a signed-in
+    browser can't write runs (and there is no CSRF surface). A missing,
+    invalid, revoked or read-only token is a 401; a user without
+    ``operations`` a 403.
+    """
+
+    authentication_classes = [PatAuthentication]
+    permission_classes = [permissions.IsAuthenticated, HasOperations]
 
     def post(self, request):
-        if not _token_ok(request):
-            return Response(
-                {"detail": "Missing or invalid automations token."},
-                status=401,
-                headers={"WWW-Authenticate": 'Bearer realm="automations"'},
-            )
         try:
             run, step = services.apply_event(request.data)
         except services.EventError as exc:

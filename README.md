@@ -165,7 +165,6 @@ docker compose up --build
 | `CYT_MCP_TOKEN`                        | **Legacy** shared Bearer for `/mcp`; names no user. Prefer OAuth or a personal token                          | unset                         |
 | `MCP_ALLOW_ANONYMOUS`                  | Allow `/mcp` requests with no `Authorization` header (local dev only)                                         | `DEBUG`                       |
 | `CYT_BROADCAST_SECRET`                 | Shared secret for the cross-process broadcast bridge                                                          | `dev-broadcast-secret…`       |
-| `AUTOMATIONS_TOKEN`                    | Shared Bearer for `POST /api/automations/events/`. Empty = every event is refused (401)                      | unset                         |
 | `CYT_BROADCAST_URL`                    | URL the stdio MCP process POSTs broadcasts to                                                                 | `http://127.0.0.1:8000/api/internal/broadcast/` |
 | `DB_DIR`                               | Override SQLite directory (Docker volume mount)                                                               | `backend/`                    |
 | `MEDIA_DIR`                            | Override `MEDIA_ROOT`, the upload directory (Docker volume mount)                                             | `backend/media`               |
@@ -252,12 +251,13 @@ POST /api/external/tasks/   # {project, title, description?, column?, labels?, a
                             # → 201 {key, id, url}
 ```
 
-Automation scripts push run events with the shared `AUTOMATIONS_TOKEN`
-(`Authorization: Bearer …`) — see [`docs/automations-events.md`](docs/automations-events.md):
+Automation scripts push run events with a personal access token
+(`Authorization: Bearer cyt_mcp_…`, `write` scope, user with the `operations`
+permission; sessions are refused) — see [`docs/automations-events.md`](docs/automations-events.md):
 
 ```
 POST /api/automations/events/   # one {"type": "start"|"step"|"end", "automation", "run_id", …} event
-                                # → 200 {automation, run_id, number, status[, step]}; 400 {detail, errors}; 401
+                                # → 200 {automation, run_id, number, status[, step]}; 400 {detail, errors}; 401 bad token; 403 no operations
 GET  /api/automations/                      # session: automations + last run
 GET  /api/automations/<name>/runs/          # runs newest first, with steps (no logs)
 GET  /api/automations/steps/<id>/           # one step with its log
