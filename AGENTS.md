@@ -27,7 +27,7 @@ uv run python manage.py mcp_serve             # MCP over stdio (for Codex Deskto
 uv run python manage.py create_mcp_oauth_app  # idempotent OAuth app bootstrap (runs from entrypoint.sh)
 ```
 
-There is no Django test suite in place yet (`tests.py` files are empty stubs).
+Tests: `uv run python manage.py test` (or one app, e.g. `uv run python manage.py test apps.automations`). The label is the dotted app path — `test automations` does not resolve.
 
 ### Frontend (run from `frontend/`)
 
@@ -128,6 +128,17 @@ Recorded conversations pushed in by the PLAUD pipeline; people only curate them.
 - The graph (`components/meetings/MeetingsGraph.tsx` + `graph-layout.ts`) is SVG over a `d3-force` layout that is **ticked synchronously to completion, not animated** — stable, deterministic, and independent of `requestAnimationFrame`. Grouping is a layout concern (anchor forces + measured enclosing circles). There are deliberately no derived meeting↔meeting edges: meetings connect *through* shared person/company nodes. Category colors come from `lib/meeting-meta.ts` — only four hues pass the dataviz validator for an all-pairs form, so the other two categories use neutral inks.
 - All view state (`view`, `group`, filters, open meeting `m`) lives in the URL. `manage.py seed_demo_meetings` (DEBUG only) fills a dev DB with a realistic web of meetings.
 
+### Automations (`apps/automations/`, `/automations`)
+
+Runs of the scripts on the self-hosted GitHub Actions runner (`CytSoftware/cyt-automations`). The scripts **push** events; TM never pulls, and nothing in TM is specific to one automation. Replaces the Hermes-backed `Routine`/`RoutineRun` (`apps/integrations/routines.py`), which stay until they are removed. Event contract: `docs/automations-events.md`.
+
+- `Automation` (unique slug `name`) → `AutomationRun` (`run_id` from the script, unique per automation; `number` 1, 2, 3… assigned on first sight) → `AutomationStep` (unique per run by `name`; `order` = first appearance; `log` keeps its last `MAX_LOG_CHARS` = 50 000 chars).
+- `POST /api/automations/events/` (`views.AutomationEventView`) takes one `start`/`step`/`end` event. Auth is a **personal access token only** (`PatAuthentication`, `cyt_mcp_…` with `write`; events act as the token's user): no session auth on that view, so a signed-in browser can't write runs and there is no CSRF surface. Missing/invalid/revoked/read-only token = 401. Because `ModuleAccessMiddleware` never sees a bearer user, the view scopes itself: `HasOperations` requires the token user's `operations` module (403 otherwise), the same module the read API needs. `services.apply_event` is the one write path: **every event upserts** the automation and run (a `step` may precede `start`; a repeated `start` never resets the run), fields not sent stay as they are, a `failed` step fails the run, `end` sets the final status. Numbering and ordering are serialized by `select_for_update` on the automation row.
+- **"Lost" is derived, never stored** (`serializers.run_status` / `step_is_lost`): `running` + `last_event_at` older than `timeout_minutes` (or than a running step's `expected_minutes`). So there is no sweeper job, and a late event revives the run. Don't add a stored `lost` status.
+- Read API (session, `operations` module, GET only in `API_MODULES`): `GET /api/automations/`, `/<name>/`, `/<name>/runs/` (limit/offset, newest first, steps without logs, plus `any_running`), `/steps/<id>/` (with the log). `events` and `steps` are reserved automation names because they share the URL space.
+- Frontend: `app/automations/page.tsx` (list) and `app/automations/[name]/page.tsx` (stage grid; columns merged by `stageColumns` in `lib/automations.ts`; a block opens the step in a right `Sheet`). Both poll every 15 s only while something is running — no socket.
+- Tests: `uv run python manage.py test apps.automations`.
+
 ### Access control (`apps/tasks/access.py`)
 
 Staff (`is_staff`/`is_superuser`) see everything. Non-staff users are employees: they see only the wiki, Drive, LLM wiki and meetings — **never tasks** (no board, palette, quick-add, or linked tasks on meetings) — and inside those only what is granted. All grants are edited in the Django admin.
@@ -143,7 +154,7 @@ Staff (`is_staff`/`is_superuser`) see everything. Non-staff users are employees:
 
 ### External intake (`/api/uploads/`, `/api/external/tasks/`, `/media/`)
 
-Mowafeq's in-app feedback creates tasks here. `POST /api/external/tasks/` (`apps/tasks/external.py`) validates, creates missing labels (project-scoped, case-insensitive match first), then calls the MCP `create_task` helper so the transition log, broadcast, notifications and webhooks match every other write path; bad references answer `400 {"detail"}`. It and `POST /api/uploads/` are the **only** REST views that accept a personal access token (`apps/mcp_server/rest_auth.PatAuthentication`, `write` scope), set per view on purpose: `NonStaffAccessMiddleware` runs before DRF auth and cannot see a bearer user, so a global PAT class would let a non-staff token past it. Both views scope by the caller themselves — `/api/external/tasks/` is listed in `NON_STAFF_API` (POST only) and resolves the project through the caller's memberships, so the feedback bot can be a plain member of the project. Uploads take any type (multipart or a streamed raw body, cap `UPLOAD_MAX_MB`); `core/media.py` serves `/media/` with Range, `nosniff`, and inline only for image/video/audio (SVG also gets `CSP: sandbox`) — everything else is an attachment, so an uploaded `.html` never renders on the API origin. It streams through an async iterator: under ASGI Django buffers a sync `FileResponse` whole.
+Mowafeq's in-app feedback creates tasks here. `POST /api/external/tasks/` (`apps/tasks/external.py`) validates, creates missing labels (project-scoped, case-insensitive match first), then calls the MCP `create_task` helper so the transition log, broadcast, notifications and webhooks match every other write path; bad references answer `400 {"detail"}`. It, `POST /api/uploads/` and `POST /api/automations/events/` are the **only** REST views that accept a personal access token (`apps/mcp_server/rest_auth.PatAuthentication`, `write` scope), set per view on purpose: `NonStaffAccessMiddleware` runs before DRF auth and cannot see a bearer user, so a global PAT class would let a non-staff token past it. Both views scope by the caller themselves — `/api/external/tasks/` is listed in `NON_STAFF_API` (POST only) and resolves the project through the caller's memberships, so the feedback bot can be a plain member of the project. Uploads take any type (multipart or a streamed raw body, cap `UPLOAD_MAX_MB`); `core/media.py` serves `/media/` with Range, `nosniff`, and inline only for image/video/audio (SVG also gets `CSP: sandbox`) — everything else is an attachment, so an uploaded `.html` never renders on the API origin. It streams through an async iterator: under ASGI Django buffers a sync `FileResponse` whole.
 
 ### Frontend data flow
 

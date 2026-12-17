@@ -36,6 +36,7 @@ A self-hosted, Linear-style task tracker for Cyt Software's internal work — wi
 - **Recurring task templates** driven by RFC-5545 RRULEs (`daily`, `weekdays`, `weekly:mon,wed,fri`, `monthly:15`, or a raw `FREQ=…` string). A generator materializes missed occurrences safely, with a per-run catch-up cap.
 - **Rich task descriptions** via a TipTap editor stored as JSON.
 - **Real-time sync** — every write (from DRF, from MCP, from the recurring generator) fans out to connected browsers through Django Channels; TanStack Query invalidates and refetches automatically.
+- **Automations** — scripts on the GitHub Actions runner push run/step events to `/api/automations/events/`; `/automations` shows each automation's runs as a Jenkins-style stage grid with per-step logs (contract: [`docs/automations-events.md`](docs/automations-events.md)).
 - **Monitoring pages** — create tokenized webhook sources for Sentry, Uptime Kuma, or generic JSON; each source gets its own named/iconed sidebar page and persisted payload-aware columns.
 - **MCP server** exposing the tracker to AI agents over Streamable HTTP (Bearer token / OAuth 2.0) or stdio (Claude Desktop).
 - **OAuth 2.0** with dynamic client registration (RFC 7591) and discovery metadata (RFC 8414) so MCP clients can self-provision credentials.
@@ -248,6 +249,18 @@ POST /api/uploads/          # one file, any type: multipart `file`, or the raw b
 POST /api/external/tasks/   # {project, title, description?, column?, labels?, assignees?, priority?}
                             # unknown labels are created; bad references → 400 {detail}
                             # → 201 {key, id, url}
+```
+
+Automation scripts push run events with a personal access token
+(`Authorization: Bearer cyt_mcp_…`, `write` scope, user with the `operations`
+permission; sessions are refused) — see [`docs/automations-events.md`](docs/automations-events.md):
+
+```
+POST /api/automations/events/   # one {"type": "start"|"step"|"end", "automation", "run_id", …} event
+                                # → 200 {automation, run_id, number, status[, step]}; 400 {detail, errors}; 401 bad token; 403 no operations
+GET  /api/automations/                      # session: automations + last run
+GET  /api/automations/<name>/runs/          # runs newest first, with steps (no logs)
+GET  /api/automations/steps/<id>/           # one step with its log
 ```
 
 Uploaded files are served from `/media/` with HTTP Range support. Only images,

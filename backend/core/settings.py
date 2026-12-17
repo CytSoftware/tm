@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     "apps.meetings",
     "apps.crm",
     "apps.reports",
+    "apps.automations",
 ]
 
 MIDDLEWARE = [

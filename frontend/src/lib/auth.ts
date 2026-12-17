@@ -53,6 +53,7 @@ const ROUTE_MODULES: [route: string, modules: ModuleKey[]][] = [
   ["/drive", ["drive"]],
   ["/events", ["operations"]],
   ["/routines", ["operations"]],
+  ["/automations", ["operations"]],
   ["/services", ["operations"]],
   ["/monitoring", ["operations"]],
 ];

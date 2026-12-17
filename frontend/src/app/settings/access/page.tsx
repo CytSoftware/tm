@@ -40,7 +40,7 @@ const IN_PROJECTS: ModuleInfo[] = [
 const COMPANY_WIDE: ModuleInfo[] = [
   { key: "bets", label: "Bets", hint: "Every project's bets and metrics" },
   { key: "analytics", label: "Analytics", hint: "Every project's throughput and completions" },
-  { key: "operations", label: "Operations", hint: "Events, routines, services and monitoring" },
+  { key: "operations", label: "Operations", hint: "Events, routines, automations, services and monitoring" },
 ];
 
 const DRIVE: ModuleInfo = {
