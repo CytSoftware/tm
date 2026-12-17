@@ -101,6 +101,9 @@ API_MODULES: tuple[tuple[str, str | tuple[str, ...] | None, frozenset[str] | Non
     ("/api/integrations/routines/", "operations", SAFE),
     ("/api/integrations/event-sources/", "operations", SAFE),
     ("/api/integrations/services/", "operations", SAFE),
+    # Read-only for people. Runner events (POST .../events/) carry no session
+    # and are gated by AUTOMATIONS_TOKEN in the view.
+    ("/api/automations/", "operations", SAFE),
 )
 
 _API_BY_LENGTH = sorted(API_MODULES, key=lambda row: len(row[0]), reverse=True)

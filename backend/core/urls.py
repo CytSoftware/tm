@@ -279,6 +279,7 @@ urlpatterns = [
     path("api/", include("apps.webhooks.urls")),       # /api/webhooks — outbound webhook endpoints
     path("api/", include("apps.mcp_server.urls")),     # /api/mcp, /api/oauth — MCP auth management
     path("api/integrations/", include("apps.integrations.urls")),
+    path("api/automations/", include("apps.automations.urls")),  # runner events in, run history out
     path(
         "oauth/",
         include((_oauth2_base_urls, "oauth2_provider"), namespace="oauth2_provider"),

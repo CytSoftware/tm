@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     "apps.meetings",
     "apps.crm",
     "apps.reports",
+    "apps.automations",
 ]
 
 MIDDLEWARE = [
@@ -338,6 +339,11 @@ GITHUB_PRIVATE_KEY = _os.environ.get("GITHUB_PRIVATE_KEY", "").replace("\\n", "\
 # Hermes gateway api_server, reached over the internal Docker network.
 HERMES_API_URL = _os.environ.get("HERMES_API_URL", "").rstrip("/")
 HERMES_API_KEY = _os.environ.get("HERMES_API_KEY", "")
+
+# Shared Bearer for POST /api/automations/events/, sent by the automation
+# scripts on the self-hosted GitHub Actions runner (cyt-automations). Empty =
+# the endpoint refuses every event (401), it never opens up.
+AUTOMATIONS_TOKEN = _os.environ.get("AUTOMATIONS_TOKEN", "")
 
 # ---------------------------------------------------------------------------
 # Remote MCP authentication
