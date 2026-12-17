@@ -1,6 +1,6 @@
 /** Types and display helpers for `/automations` (backend: `apps/automations`). */
 
-import { formatDistanceToNowStrict } from "date-fns";
+import { format, formatDistanceToNowStrict } from "date-fns";
 
 /** `lost` is computed by the backend: still running, but silent past its timeout. */
 export type AutomationStatus = "running" | "passed" | "failed" | "skipped" | "lost";
@@ -65,22 +65,43 @@ export const STATUS_LABELS: Record<AutomationStatus, string> = {
   lost: "Lost",
 };
 
+/** Every status, in legend order. */
+export const STATUSES: AutomationStatus[] = ["passed", "failed", "running", "skipped", "lost"];
+
+/** What each status means, for the legend and tooltips. */
+export const STATUS_HINTS: Record<AutomationStatus, string> = {
+  running: "In progress",
+  passed: "Finished without errors",
+  failed: "Finished with an error",
+  skipped: "Did not need to run",
+  lost: "Stopped reporting before it finished",
+};
+
 /** Soft pill, for badges. */
 export const STATUS_BADGE: Record<AutomationStatus, string> = {
   running: "bg-sky-500/10 text-sky-700 dark:text-sky-400",
   passed: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  failed: "bg-destructive/10 text-destructive",
+  failed: "bg-red-500/10 text-red-700 dark:text-red-400",
   skipped: "bg-muted text-muted-foreground",
   lost: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
 };
 
-/** Solid block, for the stage grid. */
-export const STATUS_BLOCK: Record<AutomationStatus, string> = {
-  running: "bg-sky-500 text-white animate-pulse",
-  passed: "bg-emerald-600 text-white",
-  failed: "bg-red-600 text-white",
-  skipped: "bg-muted text-muted-foreground",
-  lost: "bg-amber-500 text-white",
+/** Tinted tile with a status-coloured border: the stage grid's blocks and the runs strip. */
+export const STATUS_TILE: Record<AutomationStatus, string> = {
+  running: "border-sky-500/50 bg-sky-500/10 text-sky-800 dark:text-sky-200",
+  passed: "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
+  failed: "border-red-500/60 bg-red-500/15 text-red-800 dark:text-red-200",
+  skipped: "border-dashed border-muted-foreground/40 bg-muted/60 text-muted-foreground",
+  lost: "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200",
+};
+
+/** The icon's colour, on its own. */
+export const STATUS_ICON_COLOR: Record<AutomationStatus, string> = {
+  running: "text-sky-600 dark:text-sky-400",
+  passed: "text-emerald-600 dark:text-emerald-400",
+  failed: "text-red-600 dark:text-red-400",
+  skipped: "text-muted-foreground",
+  lost: "text-amber-600 dark:text-amber-400",
 };
 
 export function formatDuration(seconds: number | null): string {
@@ -92,11 +113,32 @@ export function formatDuration(seconds: number | null): string {
 }
 
 export function formatTime(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : "—";
+  return iso ? format(new Date(iso), "d MMM yyyy, HH:mm:ss") : "—";
 }
 
 export function timeAgo(iso: string | null): string {
   return iso ? formatDistanceToNowStrict(new Date(iso), { addSuffix: true }) : "—";
+}
+
+/**
+ * A run's total time in seconds, as of `now` (ms): to its end, to its last
+ * event when lost (the last time anything was heard), else still counting.
+ */
+export function runDuration(run: AutomationRun, now: number): number {
+  const end = run.ended_at ?? (run.status === "lost" ? run.last_event_at : null);
+  const endMs = end ? new Date(end).getTime() : now;
+  return Math.max(0, Math.round((endMs - new Date(run.started_at).getTime()) / 1000));
+}
+
+export function isUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value);
+}
+
+/** Log lines worth highlighting: errors, failures, tracebacks. */
+const ERROR_LINE = /\b(error|errors|fail|failed|failure|fatal|exception|traceback|panic)\b|[✗✖]/i;
+
+export function isErrorLine(line: string): boolean {
+  return ERROR_LINE.test(line);
 }
 
 /**
