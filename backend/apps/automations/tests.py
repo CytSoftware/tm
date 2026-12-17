@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.mcp_server.models import McpAccessToken, generate_mcp_token
-from apps.tasks.models import UserProfile
+from apps.tasks.models import Notification, UserProfile
 
+from . import checker
+from .checker import check_deadlines
 from .models import MAX_LOG_CHARS, Automation, AutomationRun, AutomationStep
 from .serializers import RunSerializer, run_status
 
@@ -335,3 +339,284 @@ class ReadApiTests(TestCase):
         employee.refresh_from_db()
         client.force_login(employee)
         self.assertEqual(client.get("/api/automations/").status_code, 200)
+
+
+class NotificationTests(TestCase):
+    """Run started / failed / lost notifications (``notify.py``, ``checker.py``)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.t0 = timezone.now().replace(microsecond=0) - timedelta(hours=5)
+        self.runner = operations_user()
+        self.token, _ = make_pat(self.runner)
+        User = get_user_model()
+        self.staff = User.objects.create_user("boss", is_staff=True)
+        self.ops = operations_user("ops")
+        self.outsider = User.objects.create_user("outsider")
+        UserProfile.objects.update_or_create(user=self.outsider, defaults={"modules": ["tasks", "wiki"]})
+        self.gone = operations_user("gone")
+        self.gone.is_active = False
+        self.gone.save()
+
+    def send(self, **event):
+        event.setdefault("automation", "mowafeq-release")
+        event.setdefault("run_id", "49935341354")
+        if "minute" in event:
+            event["at"] = iso(self.t0 + timedelta(minutes=event.pop("minute")))
+        response = self.client.post(URL, event, format="json", HTTP_AUTHORIZATION=f"Bearer {self.token}")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response
+
+    def notes(self, verb, user=None):
+        return list(Notification.objects.filter(verb=verb, recipient=user or self.staff).order_by("pk"))
+
+    def the_run(self, run_id="49935341354"):
+        return AutomationRun.objects.get(run_id=run_id)
+
+    def at(self, minutes):
+        return self.t0 + timedelta(minutes=minutes)
+
+    # -- started --------------------------------------------------------------
+
+    def test_start_notifies_once_per_run(self):
+        self.send(type="start", title="v2.17.0", minute=0)
+        self.send(type="start", minute=1)
+        self.send(type="step", step="classify", status="passed", minute=2)
+        self.send(type="end", status="passed", minute=3)
+        [note] = self.notes("run_started")
+        self.assertEqual(note.payload["title"], "mowafeq-release #1 started")
+        self.assertEqual(note.payload["body"], "v2.17.0")
+        self.assertEqual(note.payload["url"], "/automations/mowafeq-release?run=1")
+        self.assertEqual((note.payload["automation"], note.payload["run"]), ("mowafeq-release", 1))
+        self.assertIsNotNone(self.the_run().start_notified_at)
+        # Passing sends nothing else.
+        self.assertEqual(self.notes("run_failed"), [])
+        self.send(type="start", run_id="second", minute=4)
+        self.assertEqual([n.payload["run"] for n in self.notes("run_started")], [1, 2])
+
+    def test_first_event_of_any_type_starts(self):
+        self.send(type="step", step="classify", status="running", minute=0)
+        [note] = self.notes("run_started")
+        self.assertEqual(note.payload["url"], "/automations/mowafeq-release?run=1&step=classify")
+        self.send(type="start", title="v2", minute=1)
+        self.assertEqual(len(self.notes("run_started")), 1)
+
+    def test_push_and_live_socket(self):
+        with (
+            patch("apps.automations.notify.send_push") as push,
+            patch("apps.automations.notify.broadcast_to_group") as socket,
+        ):
+            self.send(type="start", title="v2.17.0", minute=0)
+        pushed = {call.kwargs["user_id"]: call.kwargs for call in push.call_args_list}
+        self.assertEqual(set(pushed), {self.runner.pk, self.staff.pk, self.ops.pk})
+        self.assertEqual(
+            pushed[self.staff.pk],
+            {"user_id": self.staff.pk, "title": "mowafeq-release #1 started", "body": "v2.17.0", "url": "/automations/mowafeq-release?run=1"},
+        )
+        groups = {call.args[0] for call in socket.call_args_list}
+        self.assertEqual(groups, {f"user_{u.pk}" for u in (self.runner, self.staff, self.ops)})
+        self.assertEqual(socket.call_args_list[0].args[2]["verb"], "run_started")
+
+    # -- failed ---------------------------------------------------------------
+
+    def test_failed_step_notifies_once(self):
+        self.send(type="start", minute=0)
+        self.send(type="step", step="manual", status="running", minute=1)
+        self.send(type="step", step="manual", status="failed", message="SMTP 550", minute=2)
+        self.send(type="step", step="email", status="failed", message="again", minute=3)
+        self.send(type="end", status="failed", message="aborted", minute=4)
+        [note] = self.notes("run_failed")
+        self.assertEqual(note.payload["title"], "mowafeq-release #1 failed")
+        self.assertEqual(note.payload["body"], "manual: SMTP 550")
+        self.assertEqual(note.payload["url"], "/automations/mowafeq-release?run=1&step=manual")
+        self.assertNotIn("lost", note.payload)
+
+    def test_failed_end_notifies(self):
+        self.send(type="start", minute=0)
+        self.send(type="step", step="classify", status="passed", minute=1)
+        self.send(type="end", status="failed", message="aborted", minute=2)
+        [note] = self.notes("run_failed")
+        self.assertEqual(note.payload["body"], "aborted")
+        self.assertEqual(note.payload["url"], "/automations/mowafeq-release?run=1&step=classify")
+
+    def test_first_event_failing_sends_both(self):
+        self.send(type="step", step="build", status="failed", minute=0)
+        self.assertEqual(len(self.notes("run_started")), 1)
+        [failed] = self.notes("run_failed")
+        self.assertEqual(failed.payload["body"], "build failed")
+
+    def test_passing_run_sends_no_failure(self):
+        self.send(type="start", minute=0)
+        self.send(type="step", step="classify", status="passed", minute=1)
+        self.send(type="end", status="passed", minute=2)
+        self.assertEqual(Notification.objects.filter(verb="run_failed").count(), 0)
+
+    # -- lost -----------------------------------------------------------------
+
+    def test_lost_notifies_once_and_recovery_is_silent(self):
+        self.send(type="start", title="v2", timeout_minutes=60, minute=0)
+        self.send(type="step", step="manual", status="running", minute=10)
+        self.assertEqual(check_deadlines(self.at(69)), self.at(70))
+        self.assertEqual(self.notes("run_failed"), [])
+
+        self.assertEqual(check_deadlines(self.at(140)), None)  # nothing left to watch
+        [note] = self.notes("run_failed")
+        self.assertEqual(note.payload["title"], "mowafeq-release #1 stopped reporting")
+        self.assertEqual(note.payload["body"], "last heard 2h 10m ago, during manual")
+        self.assertEqual(note.payload["url"], "/automations/mowafeq-release?run=1&step=manual")
+        self.assertTrue(note.payload["lost"])
+        self.assertEqual(Notification.objects.filter(verb="run_failed").count(), 3)  # runner, staff, ops
+
+        # Checking again, coming back, then really failing: nothing more.
+        check_deadlines(self.at(200))
+        self.send(type="step", step="manual", status="running", minute=210)
+        self.assertEqual(self.the_run().status, "running")
+        self.assertIsNone(check_deadlines(self.at(290)))
+        self.send(type="step", step="manual", status="failed", message="boom", minute=290)
+        self.assertEqual(len(self.notes("run_failed")), 1)
+
+    def test_lost_on_expected_minutes_matches_read_time_rule(self):
+        self.send(type="start", timeout_minutes=120, minute=0)
+        self.send(type="step", step="classify", status="passed", expected_minutes=1, minute=1)
+        self.send(type="step", step="whats-new", status="running", expected_minutes=15, minute=5)
+        run = AutomationRun.objects.prefetch_related("steps").get()
+        self.assertEqual(run.deadline_at, self.at(20))
+        # The stored deadline and the read-time status agree on the boundary.
+        self.assertEqual(run_status(run, self.at(20)), "running")
+        self.assertEqual(run_status(run, self.at(20) + timedelta(seconds=1)), "lost")
+        check_deadlines(self.at(20))
+        self.assertEqual(self.notes("run_failed"), [])
+        check_deadlines(self.at(20) + timedelta(seconds=1))
+        [note] = self.notes("run_failed")
+        self.assertEqual(note.payload["body"], "last heard 15m ago, during whats-new")
+
+    def test_lost_checker_skips_ended_and_already_failed_runs(self):
+        self.send(type="start", run_id="a", minute=0)
+        self.send(type="end", run_id="a", status="passed", minute=1)
+        self.send(type="step", run_id="b", step="x", status="failed", minute=0)
+        self.assertIsNone(check_deadlines(self.at(10_000)))
+        self.assertEqual(len(self.notes("run_failed")), 1)  # b's real failure only
+
+    # -- deadline ---------------------------------------------------------------
+
+    def test_deadline_moves_with_each_event(self):
+        self.send(type="start", timeout_minutes=90, minute=0)
+        self.assertEqual(self.the_run().deadline_at, self.at(90))
+        self.send(type="step", step="manual", status="running", expected_minutes=15, minute=10)
+        self.assertEqual(self.the_run().deadline_at, self.at(25))
+        self.send(type="step", step="manual", log="still going", minute=20)
+        self.assertEqual(self.the_run().deadline_at, self.at(35))
+        self.send(type="step", step="manual", status="passed", minute=30)
+        self.assertEqual(self.the_run().deadline_at, self.at(120))
+        self.send(type="start", timeout_minutes=10, minute=31)
+        self.assertEqual(self.the_run().deadline_at, self.at(41))
+        self.send(type="end", status="passed", minute=40)
+        self.assertIsNone(self.the_run().deadline_at)
+
+    def test_checker_does_nothing_without_running_runs(self):
+        with self.assertNumQueries(2):  # the overdue scan and the next deadline
+            self.assertIsNone(check_deadlines(self.at(0)))
+        self.send(type="start", minute=0)
+        self.send(type="end", status="passed", minute=1)
+        with self.assertNumQueries(2):
+            self.assertIsNone(check_deadlines(self.at(10_000)))
+
+    # -- who ------------------------------------------------------------------
+
+    def test_only_active_operations_holders_are_notified(self):
+        self.send(type="start", minute=0)
+        recipients = set(Notification.objects.filter(verb="run_started").values_list("recipient__username", flat=True))
+        self.assertEqual(recipients, {"runner", "boss", "ops"})
+
+    def test_opt_out_is_respected(self):
+        self.send(type="start", run_id="r1", minute=0)
+        self.send(type="start", run_id="x1", automation="nightly-backup", minute=0)
+        client = APIClient()
+        client.force_login(self.ops)
+        listing = client.get("/api/automations/subscriptions/")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(
+            [(a["name"], a["subscribed"]) for a in listing.json()],
+            [("mowafeq-release", True), ("nightly-backup", True)],
+        )
+        response = client.put("/api/automations/subscriptions/mowafeq-release/", {"subscribed": False}, format="json")
+        self.assertEqual(response.json()["subscribed"], False)
+        self.assertEqual(client.put("/api/automations/subscriptions/mowafeq-release/", {"subscribed": "no"}, format="json").status_code, 400)
+        self.assertEqual(client.put("/api/automations/subscriptions/missing/", {"subscribed": False}, format="json").status_code, 404)
+
+        self.send(type="step", run_id="r2", step="x", status="failed", minute=1)
+        self.send(type="start", run_id="x2", automation="nightly-backup", minute=1)
+        self.assertEqual([n.payload["run"] for n in self.notes("run_started", self.ops) if n.payload["automation"] == "mowafeq-release"], [1])
+        self.assertEqual(self.notes("run_failed", self.ops), [])
+        self.assertEqual(len(self.notes("run_failed", self.staff)), 1)  # others still get it
+        self.assertEqual(len([n for n in self.notes("run_started", self.ops) if n.payload["automation"] == "nightly-backup"]), 2)
+
+        client.put("/api/automations/subscriptions/mowafeq-release/", {"subscribed": True}, format="json")
+        self.assertEqual(client.get("/api/automations/subscriptions/").json()[0]["subscribed"], True)
+        self.send(type="start", run_id="r3", minute=2)
+        self.assertEqual(len([n for n in self.notes("run_started", self.ops) if n.payload["automation"] == "mowafeq-release"]), 2)
+
+    def test_subscriptions_need_operations(self):
+        self.send(type="start", minute=0)
+        client = APIClient()
+        client.force_login(self.outsider)
+        self.assertEqual(client.get("/api/automations/subscriptions/").status_code, 403)
+        self.assertEqual(client.put("/api/automations/subscriptions/mowafeq-release/", {"subscribed": False}, format="json").status_code, 403)
+        self.assertEqual(APIClient().get("/api/automations/subscriptions/").status_code, 403)
+
+    def test_subscriptions_is_a_reserved_name(self):
+        response = self.client.post(
+            URL, {"type": "start", "automation": "subscriptions", "run_id": "1"}, format="json", HTTP_AUTHORIZATION=f"Bearer {self.token}"
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_inbox_lists_them_for_operations_holders_only(self):
+        self.send(type="start", title="v2", minute=0)
+        Notification.objects.create(recipient=self.outsider, verb="run_started", payload={"automation": "x", "run": 1})
+        client = APIClient()
+        client.force_login(self.ops)
+        body = client.get("/api/notifications/").json()
+        self.assertEqual(body["unread_count"], 1)
+        [item] = body["results"]
+        self.assertEqual((item["verb"], item["project"], item["payload"]["title"]), ("run_started", None, "mowafeq-release #1 started"))
+        # Without operations (any more), they're hidden.
+        client.force_login(self.outsider)
+        self.assertEqual(client.get("/api/notifications/").json()["unread_count"], 0)
+
+
+class CheckerLoopTests(SimpleTestCase):
+    """The asyncio loop around ``check_deadlines``: idle without running runs,
+    woken early by an earlier deadline, otherwise wakes at the deadline."""
+
+    async def test_sleeps_until_woken_or_due(self):
+        passes = []
+        answers = [None, None]
+
+        def fake_pass():
+            passes.append(timezone.now())
+            return answers.pop(0) if answers else None
+
+        with patch.object(checker, "_pass", fake_pass), patch.object(checker, "GRACE_SECONDS", 0):
+            checker.start()
+            try:
+                await asyncio.sleep(0.2)
+                self.assertEqual(len(passes), 1)  # idle: one pass, then nothing
+                checker.wake(None)  # an ended run: no wake-up
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(passes), 1)
+                checker.wake(timezone.now() + timedelta(hours=1))  # idle → woken
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(passes), 2)
+                # Now sleeping toward a deadline 0.3 s away.
+                answers.append(timezone.now() + timedelta(seconds=0.3))
+                checker.wake(timezone.now() + timedelta(hours=1))
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(passes), 3)
+                checker.wake(timezone.now() + timedelta(hours=2))  # later: ignored
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(passes), 3)
+                await asyncio.sleep(0.3)  # the deadline itself wakes it
+                self.assertEqual(len(passes), 4)
+            finally:
+                checker._task.cancel()
+                checker._task = checker._loop = checker._wake = checker._sleeping_until = None

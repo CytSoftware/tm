@@ -36,7 +36,7 @@ A self-hosted, Linear-style task tracker for Cyt Software's internal work — wi
 - **Recurring task templates** driven by RFC-5545 RRULEs (`daily`, `weekdays`, `weekly:mon,wed,fri`, `monthly:15`, or a raw `FREQ=…` string). A generator materializes missed occurrences safely, with a per-run catch-up cap.
 - **Rich task descriptions** via a TipTap editor stored as JSON.
 - **Real-time sync** — every write (from DRF, from MCP, from the recurring generator) fans out to connected browsers through Django Channels; TanStack Query invalidates and refetches automatically.
-- **Automations** — scripts on the GitHub Actions runner push run/step events to `/api/automations/events/`; `/automations` shows each automation's runs as a Jenkins-style stage grid with per-step logs (contract: [`docs/automations-events.md`](docs/automations-events.md)).
+- **Automations** — scripts on the GitHub Actions runner push run/step events to `/api/automations/events/`; `/automations` shows each automation's runs as a Jenkins-style stage grid with per-step logs, and everyone with `operations` is notified (bell + push) when a run starts, fails or stops reporting, unless they opt out on Settings → Notifications (contract: [`docs/automations-events.md`](docs/automations-events.md)).
 - **Monitoring pages** — create tokenized webhook sources for Sentry, Uptime Kuma, or generic JSON; each source gets its own named/iconed sidebar page and persisted payload-aware columns.
 - **MCP server** exposing the tracker to AI agents over Streamable HTTP (Bearer token / OAuth 2.0) or stdio (Claude Desktop).
 - **OAuth 2.0** with dynamic client registration (RFC 7591) and discovery metadata (RFC 8414) so MCP clients can self-provision credentials.
@@ -261,6 +261,8 @@ POST /api/automations/events/   # one {"type": "start"|"step"|"end", "automation
 GET  /api/automations/                      # session: automations + last run
 GET  /api/automations/<name>/runs/          # runs newest first, with steps (no logs)
 GET  /api/automations/steps/<id>/           # one step with its log
+GET  /api/automations/subscriptions/        # session: each automation + whether I'm notified
+PUT  /api/automations/subscriptions/<name>/ # {"subscribed": bool} — Settings → Notifications
 ```
 
 Uploaded files are served from `/media/` with HTTP Range support. Only images,

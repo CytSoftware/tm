@@ -42,13 +42,13 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from apps.tasks.models import NotificationVerb
+from apps.tasks.models import AUTOMATION_VERBS, NotificationVerb
 
-#: Every verb a webhook endpoint may subscribe to: the in-app notification
-#: verbs plus ``"created"`` — a webhook-only event (see WebhookScope /
-#: apps.tasks.notifications module docstring for why it never becomes a
-#: Notification row).
-WEBHOOK_EVENT_TYPES = list(NotificationVerb.values) + ["created"]
+#: Every verb a webhook endpoint may subscribe to: the in-app task
+#: notification verbs plus ``"created"`` — a webhook-only event (see
+#: WebhookScope / apps.tasks.notifications module docstring for why it never
+#: becomes a Notification row). Automation run verbs are not task events.
+WEBHOOK_EVENT_TYPES = [v for v in NotificationVerb.values if v not in AUTOMATION_VERBS] + ["created"]
 
 
 class WebhookScope(models.TextChoices):

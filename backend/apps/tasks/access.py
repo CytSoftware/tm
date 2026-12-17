@@ -105,6 +105,8 @@ API_MODULES: tuple[tuple[str, str | tuple[str, ...] | None, frozenset[str] | Non
     # a personal access token, which this middleware never sees; the view
     # checks the token user's `operations` itself.
     ("/api/automations/", "operations", SAFE),
+    # Each person's own notification opt-outs (Settings → Notifications).
+    ("/api/automations/subscriptions/", "operations", SAFE | {"PUT"}),
 )
 
 _API_BY_LENGTH = sorted(API_MODULES, key=lambda row: len(row[0]), reverse=True)

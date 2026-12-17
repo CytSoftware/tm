@@ -54,6 +54,8 @@ const ROUTE_MODULES: [route: string, modules: ModuleKey[]][] = [
   ["/events", ["operations"]],
   ["/routines", ["operations"]],
   ["/automations", ["operations"]],
+  // Only an Automations section so far; open it to everyone once it has more.
+  ["/settings/notifications", ["operations"]],
   ["/services", ["operations"]],
   ["/monitoring", ["operations"]],
 ];

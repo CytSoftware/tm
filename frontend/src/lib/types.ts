@@ -636,8 +636,9 @@ export type WikiEvent =
 
 // ─────────────────────────────────────────────────────────────────────────
 // Notifications — per-user inbox of task events (assigned/updated/moved/
-// completed/deleted). REST list is paginated; live updates arrive over
-// `ws/notifications/`. See `apps/tasks/notifications.py` on the backend.
+// completed/deleted) and automation runs (started/failed). REST list is
+// paginated; live updates arrive over `ws/notifications/`. See
+// `apps/tasks/notifications.py` and `apps/automations/notify.py`.
 // ─────────────────────────────────────────────────────────────────────────
 
 export type NotificationVerb =
@@ -648,7 +649,12 @@ export type NotificationVerb =
   | "deleted"
   | "review_requested"
   | "commented"
-  | "reminder";
+  | "reminder"
+  | "run_started"
+  | "run_failed";
+
+/** Automation run notifications: no task, the run is in the payload. */
+export const AUTOMATION_VERBS: readonly NotificationVerb[] = ["run_started", "run_failed"];
 
 /** Minimal actor shape the notification serializer embeds — not the full
  *  `User` (no email/avatar). `null` means a system-generated event (e.g. the
@@ -675,6 +681,16 @@ export type NotificationPayload = {
   /** `reminder`: days until the deadline (0 = today) and the deadline. */
   days_left?: number;
   due_at?: string;
+  /** `run_started` / `run_failed` (apps/automations/notify.py): the run,
+   *  the step the link opens, the push's title/body, and the deep link.
+   *  `lost`: the run stopped reporting rather than failing. */
+  automation?: string;
+  run?: number;
+  step?: string | null;
+  title?: string;
+  body?: string;
+  url?: string;
+  lost?: boolean;
 };
 
 export type Notification = {
@@ -717,9 +733,10 @@ export type NotificationEvent =
  *  acted or was assigned. */
 export type WebhookScope = "mine" | "all";
 
-/** Webhook event types are a superset of `NotificationVerb` — "created" is
- *  webhook-only and never appears in the in-app notification inbox. */
-export type WebhookEventType = NotificationVerb | "created";
+/** Webhook event types are the task `NotificationVerb`s plus "created",
+ *  which is webhook-only and never appears in the in-app notification inbox.
+ *  Automation run verbs are not task events and never fire a webhook. */
+export type WebhookEventType = Exclude<NotificationVerb, "run_started" | "run_failed"> | "created";
 
 export type WebhookEndpoint = {
   id: number;

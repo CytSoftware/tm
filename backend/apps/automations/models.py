@@ -5,11 +5,14 @@ TM never pulls. Nothing here knows any one automation: an automation, a run and
 a step are all created the first time an event names them.
 
 "Lost" is deliberately not a stored status — it is derived at read time from
-``last_event_at`` (``serializers.py``), so no background job has to sweep runs.
+``last_event_at`` (``serializers.py``). What *is* stored is ``deadline_at``, the
+moment a running run would turn lost, so the notification checker
+(``checker.py``) can sleep until exactly then instead of sweeping.
 """
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.db import models
 
 #: The backend keeps only the tail of a step's log.
@@ -20,6 +23,9 @@ class Automation(models.Model):
     name = models.SlugField(max_length=100, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     last_event_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    #: People who turned this automation's notifications off (Settings →
+    #: Notifications). Everyone else with ``operations`` is subscribed.
+    muted_by = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="muted_automations")
 
     class Meta:
         ordering = ["name"]
@@ -56,6 +62,14 @@ class AutomationRun(models.Model):
     started_at = models.DateTimeField()
     ended_at = models.DateTimeField(null=True, blank=True)
     last_event_at = models.DateTimeField()
+    #: When this run turns lost if nothing more is heard: ``last_event_at`` +
+    #: the tighter of ``timeout_minutes`` and a running step's
+    #: ``expected_minutes``. Set by every event; ``None`` once it has ended.
+    deadline_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    #: Set when the "started" / "failed or lost" notification went out, so a
+    #: run never notifies twice for the same thing.
+    start_notified_at = models.DateTimeField(null=True, blank=True)
+    failure_notified_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["automation", "-number"]

@@ -1,5 +1,6 @@
-"""``POST /api/automations/events/`` (personal access token) and the read API
-the ``/automations`` pages use (normal session auth, ``operations`` module)."""
+"""``POST /api/automations/events/`` (personal access token), the read API the
+``/automations`` pages use and the caller's notification subscriptions (normal
+session auth, ``operations`` module)."""
 
 from __future__ import annotations
 
@@ -34,6 +35,37 @@ class HasOperations(permissions.BasePermission):
 
     def has_permission(self, request, view):
         return has_module(request.user, "operations")
+
+
+class AutomationSubscriptionView(APIView):
+    """The caller's automation notifications (Settings → Notifications).
+
+    ``GET /api/automations/subscriptions/`` lists every automation TM has seen
+    with ``subscribed`` (on unless muted). ``PUT .../subscriptions/<name>/``
+    with ``{"subscribed": bool}`` turns one on or off.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, HasOperations]
+
+    def get(self, request):
+        muted = set(request.user.muted_automations.values_list("pk", flat=True))
+        return Response(
+            [
+                {"name": a.name, "last_event_at": a.last_event_at, "subscribed": a.pk not in muted}
+                for a in Automation.objects.order_by("name")
+            ]
+        )
+
+    def put(self, request, name):
+        automation = get_object_or_404(Automation, name=name)
+        subscribed = request.data.get("subscribed") if isinstance(request.data, dict) else None
+        if not isinstance(subscribed, bool):
+            return Response({"detail": "subscribed: must be true or false."}, status=400)
+        if subscribed:
+            automation.muted_by.remove(request.user)
+        else:
+            automation.muted_by.add(request.user)
+        return Response({"name": automation.name, "last_event_at": automation.last_event_at, "subscribed": subscribed})
 
 
 class AutomationEventView(APIView):

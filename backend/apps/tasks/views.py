@@ -24,6 +24,7 @@ from .access import (
     StaffOnlyActions,
     can_see_project,
     has_full_access,
+    has_module,
     member_project_ids,
     restrict_to_projects,
     user_modules,
@@ -32,6 +33,7 @@ from .access import (
 from . import comments as task_comments
 from .broadcast import _broadcast_local, broadcast_task_event
 from .models import (
+    AUTOMATION_VERBS,
     Bet,
     Checkin,
     Column,
@@ -1973,9 +1975,14 @@ class RecurringTaskViewSet(viewsets.ModelViewSet):
 
 
 def _visible_notifications(user):
-    """The user's notifications about tasks they can still see — losing the
-    module or the project hides what it already sent. They're all task events."""
-    return restrict_to_projects(user.notifications.all(), user, "tasks")
+    """The user's notifications about tasks they can still see, plus automation
+    runs while they hold ``operations`` — losing the module or the project
+    hides what it already sent."""
+    mine = user.notifications.all()
+    tasks = restrict_to_projects(mine.exclude(verb__in=AUTOMATION_VERBS), user, "tasks")
+    if has_module(user, "operations"):
+        return tasks | mine.filter(verb__in=AUTOMATION_VERBS)
+    return tasks
 
 
 class NotificationViewSet(viewsets.ReadOnlyModelViewSet):

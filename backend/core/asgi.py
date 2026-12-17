@@ -10,6 +10,7 @@ its internal task group. We forward lifespan to it on startup.
 """
 
 import os
+import sys
 import logging
 import asyncio
 import contextvars
@@ -40,6 +41,27 @@ logger = logging.getLogger(__name__)
 
 # Started here, not in AppConfig.ready, so manage.py commands don't poll Hermes.
 start_run_recorder()
+
+
+def _start_automation_checker_on_boot():
+    """Start the automation lost checker as soon as Daphne's loop runs.
+
+    Not a thread like the recorder above: it sends notifications, and those
+    must reach the in-memory channel layer on Daphne's loop (see
+    ``apps.automations.checker``). Daphne sends no lifespan event, but it has
+    already installed Twisted's asyncio reactor by the time it imports this
+    module, so the callback is queued on the loop it is about to run. Under any
+    other server the first request starts it instead (``application`` below).
+    """
+    reactor = sys.modules.get("twisted.internet.reactor")
+    loop = getattr(reactor, "_asyncioEventloop", None)
+    if loop is not None:
+        from apps.automations import checker
+
+        loop.call_soon_threadsafe(checker.start)
+
+
+_start_automation_checker_on_boot()
 
 # Authenticated user for the current MCP *session*, for the stdio transport.
 #
@@ -263,8 +285,10 @@ async def application(scope, receive, send):
     global _reminder_task
     if _reminder_task is None:
         from apps.tasks.reminders import run_reminder_loop
+        from apps.automations import checker
 
         _reminder_task = asyncio.create_task(run_reminder_loop())
+        checker.start()  # no-op when it already started on boot
 
     scope_type = scope["type"]
     path = scope.get("path", "")

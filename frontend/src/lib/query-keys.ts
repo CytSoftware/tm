@@ -156,6 +156,7 @@ export const automationsKey = () => ["automations"] as const;
 export const automationKey = (name: string) => ["automations", name] as const;
 export const automationRunsKey = (name: string, limit: number) => ["automations", name, "runs", limit] as const;
 export const automationStepKey = (id: number) => ["automations", "steps", id] as const;
+export const automationSubscriptionsKey = () => ["automations", "subscriptions"] as const;
 
 // CRM. Everything lives under ["crm"] so the crm socket (and any write) can
 // invalidate the lot — one update moves the lead card, its thread, the
