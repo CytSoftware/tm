@@ -27,7 +27,7 @@ uv run python manage.py mcp_serve             # MCP over stdio (for Claude Deskt
 uv run python manage.py create_mcp_oauth_app  # idempotent OAuth app bootstrap (runs from entrypoint.sh)
 ```
 
-There is no Django test suite in place yet (`tests.py` files are empty stubs).
+Tests: `uv run python manage.py test` (or one app, e.g. `uv run python manage.py test apps.automations`). The label is the dotted app path — `test automations` does not resolve.
 
 ### Frontend (run from `frontend/`)
 
@@ -159,6 +159,17 @@ Bot-written HTML pages (weekly insights, prospect searches…). A routine publis
 - **Rendering** (`frontend/src/lib/report-document.ts`): the body goes into a `srcdoc` iframe with `sandbox="allow-scripts"` and **never** `allow-same-origin`, plus a CSP `<meta>` that blocks all network. Never serve report HTML from its own URL on the API origin — opened directly it would run with the session cookie.
 - **Style contract**: TM injects one stylesheet (CSS variables `--fg/--muted/--border/--card/--up/--down/--c1..--c4`, classes `.kpis/.kpi/.card/.table-wrap/.num/.tag/.chart`). `publish_report`'s docstring tells bots to use exactly these — change both together. Injection means a stylesheet edit restyles every past report.
 
+### Automations (`apps/automations/`, `/automations`)
+
+Runs of the scripts on the self-hosted GitHub Actions runner (`CytSoftware/cyt-automations`). The scripts **push** events; TM never pulls, and nothing in TM is specific to one automation. Replaces the Hermes-backed `Routine`/`RoutineRun` (`apps/integrations/routines.py`), which stay until they are removed. Event contract: `docs/automations-events.md`.
+
+- `Automation` (unique slug `name`) → `AutomationRun` (`run_id` from the script, unique per automation; `number` 1, 2, 3… assigned on first sight) → `AutomationStep` (unique per run by `name`; `order` = first appearance; `log` keeps its last `MAX_LOG_CHARS` = 50 000 chars).
+- `POST /api/automations/events/` (`views.AutomationEventView`) takes one `start`/`step`/`end` event. Auth is `Authorization: Bearer <AUTOMATIONS_TOKEN>`, compared with `hmac.compare_digest`; unset token = 401 for everyone. No session auth on that view, so no CSRF. `services.apply_event` is the one write path: **every event upserts** the automation and run (a `step` may precede `start`; a repeated `start` never resets the run), fields not sent stay as they are, a `failed` step fails the run, `end` sets the final status. Numbering and ordering are serialized by `select_for_update` on the automation row.
+- **"Lost" is derived, never stored** (`serializers.run_status` / `step_is_lost`): `running` + `last_event_at` older than `timeout_minutes` (or than a running step's `expected_minutes`). So there is no sweeper job, and a late event revives the run. Don't add a stored `lost` status.
+- Read API (session, `operations` module, GET only in `API_MODULES`): `GET /api/automations/`, `/<name>/`, `/<name>/runs/` (limit/offset, newest first, steps without logs, plus `any_running`), `/steps/<id>/` (with the log). `events` and `steps` are reserved automation names because they share the URL space.
+- Frontend: `app/automations/page.tsx` (list) and `app/automations/[name]/page.tsx` (stage grid; columns merged by `stageColumns` in `lib/automations.ts`; a block opens the step in a right `Sheet`). Both poll every 15 s only while something is running — no socket.
+- Tests: `uv run python manage.py test apps.automations`.
+
 ### Access control (`apps/tasks/access.py`)
 
 Staff (`is_staff`/`is_superuser`, `has_full_access`) see everything. A non-staff user has two independent lists, both edited by staff on **Settings → Access** (`apps/tasks/access_views.py`, `GET /api/access/`, `PATCH /api/access/users/<id>/`): **modules** (`UserProfile.modules`) and **projects** (`Project.members`). They see a row only when they hold the module **and**, for a project-scoped module, the row's project is one of theirs. One module list per user, not per project. Anything with no project is staff-only. New users get no modules (fail closed); migration `0036` gave every existing non-staff user exactly what they had before (`meetings, reports, wiki, llm_wiki, drive`).
@@ -224,6 +235,7 @@ Backend (see `core/settings.py`):
 - `MCP_ALLOW_ANONYMOUS` — allow `/mcp` with no `Authorization` header. Defaults to `DEBUG`; an empty `CYT_MCP_TOKEN` no longer means "open".
 - `BACKEND_PUBLIC_URL` — this deployment's public origin for OAuth metadata and the `/mcp` 401. Falls back to per-request derivation; set it in prod.
 - `CYT_BROADCAST_SECRET` — shared secret for the cross-process broadcast bridge.
+- `AUTOMATIONS_TOKEN` — shared Bearer the automation scripts send to `POST /api/automations/events/`. Empty = the endpoint answers 401 to everything.
 - `CYT_BROADCAST_URL` — set in the MCP stdio process so broadcasts reach Daphne via HTTP.
 - `FRONTEND_URL` — used to build `LOGIN_URL` for OAuth redirects, and the default for `WIKI_ENCODE_URL`.
 - `WIKI_ENCODE_URL` — frontend Markdown↔Yjs encoder route for wiki body writes (default `${FRONTEND_URL}/api/wiki/encode`). Must be reachable from the backend.
