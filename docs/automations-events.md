@@ -43,7 +43,7 @@ One event per request. Three types:
 | Field | Events | Rules |
 | --- | --- | --- |
 | `type` | all | `start`, `step` or `end`. Required. |
-| `automation` | all | Required. Lowercase slug: `a-z`, `0-9`, `-`, `_`, starting with a letter or digit, ≤ 100 chars. `events` and `steps` are reserved. |
+| `automation` | all | Required. Lowercase slug: `a-z`, `0-9`, `-`, `_`, starting with a letter or digit, ≤ 100 chars. `events`, `steps` and `subscriptions` are reserved. |
 | `run_id` | all | Required, ≤ 200 chars. The script's id for the run (use `GITHUB_RUN_ID`). Unique per automation. |
 | `at` | all | Optional, default now. ISO 8601 **with** a UTC offset (`Z` or `+03:00`); a naive timestamp is refused. A time in the future is clamped to now. |
 | `title` | start | Optional, ≤ 200 chars, e.g. the version. |
@@ -94,8 +94,43 @@ A reporting failure should never fail the automation itself: log it and carry on
   step. Any later event brings it back. So: send `step … running` with
   `expected_minutes` before a long step, and re-send it (e.g. with the log so
   far) if the step can run past that.
+- Every event re-stores the moment the run would turn lost (its deadline: last
+  event + `timeout_minutes`, or + a running step's `expected_minutes` if that
+  is sooner). An ended run has none.
 
-## 4. Minimal client
+## 4. Notifications
+
+TM notifies people about runs, so nobody has to keep `/automations` open:
+
+| When | Title | Body |
+| --- | --- | --- |
+| The **first event of a new run** reaches TM, whatever its type | `mowafeq-release #4 started` | the run's `title`, e.g. `v2.17.0` |
+| The run's **first failure**: a step `failed`, or an `end` with `failed` | `mowafeq-release #4 failed` | `manual: <that step's message>` (else the `end` message) |
+| The run **goes lost** (no event before its deadline) | `mowafeq-release #4 stopped reporting` | `last heard 1h 30m ago, during manual` |
+
+- **Nothing** when a run passes, and nothing when a lost run comes back.
+- **At most once per run for each**: a run notifies "started" once and
+  "failed / stopped reporting" once — whichever happens first. A lost run that
+  comes back and later fails doesn't notify again.
+- Lost is noticed by a checker inside the TM backend that sleeps until the
+  earliest deadline of the running runs, so it fires about a second after the
+  deadline, with nobody looking, and resumes after a restart. With no run
+  running it does nothing.
+- Each notification lands in the bell (inbox) and as a Web Push, and opens the
+  automation's page with the run's step panel open
+  (`/automations/mowafeq-release?run=4&step=manual`).
+- **Who:** everyone who can see Automations (the `operations` permission;
+  staff always). Each person can turn any automation off on **Settings →
+  Notifications** (every automation TM has seen is listed, on by default).
+  The token's user is notified like anyone else.
+
+What this means for scripts: send `start` (with a `title`) as early as
+possible, give long steps an `expected_minutes`, and put the reason in a
+failed step's `message` — it is the first thing people read. Sending events
+with an old `at` (e.g. replaying a queue) can make a run look lost — and
+notify — between two of them if they are further apart than its timeout.
+
+## 5. Minimal client
 
 ```python
 import json, os, urllib.request

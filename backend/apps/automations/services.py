@@ -4,18 +4,24 @@ Every event upserts. The automation and the run are created on first sight,
 whatever the event type — a ``step`` can arrive before ``start``, and several
 processes of one run may each send ``start``. Fields an event does not carry
 are left as they are.
+
+Every event also re-stores the run's ``deadline_at`` and, after the write
+commits, sends the run's "started" / "failed" notification if this event is
+the one that earned it (``notify.py``) and nudges the lost checker
+(``checker.py``).
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 from rest_framework import serializers
 
+from . import checker, notify
 from .models import (
     MAX_LOG_CHARS,
     Automation,
@@ -27,9 +33,11 @@ from .models import (
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 #: Path segments under ``/api/automations/`` that are not automation names.
-RESERVED_NAMES = frozenset({"events", "steps"})
+RESERVED_NAMES = frozenset({"events", "steps", "subscriptions"})
 MESSAGE_CHARS = 1000
 FINAL_STEP_STATUSES = frozenset({StepStatus.PASSED, StepStatus.FAILED, StepStatus.SKIPPED})
+#: The run fields an event writes.
+EVENT_RUN_FIELDS = ["title", "url", "timeout_minutes", "status", "message", "started_at", "ended_at", "last_event_at"]
 
 
 class _AwareDateTimeField(serializers.DateTimeField):
@@ -111,6 +119,26 @@ def _short(text: str) -> str:
     return text if len(text) <= MESSAGE_CHARS else text[: MESSAGE_CHARS - 1] + "…"
 
 
+def run_deadline(run: AutomationRun) -> datetime | None:
+    """When a running run turns lost if nothing more is heard (``None`` once it
+    has ended). The stored twin of ``serializers.run_status``'s rule: silent
+    past ``timeout_minutes``, or past a running step's ``expected_minutes``."""
+    if run.status != RunStatus.RUNNING:
+        return None
+    expected = run.steps.filter(status=StepStatus.RUNNING, expected_minutes__isnull=False).values_list(
+        "expected_minutes", flat=True
+    )
+    return run.last_event_at + timedelta(minutes=min([run.timeout_minutes, *expected]))
+
+
+def _claim(run: AutomationRun, field: str, now: datetime) -> bool:
+    """Mark a notification as sent; ``False`` if something already had.
+
+    A conditional update, not ``save()``: the lost checker claims
+    ``failure_notified_at`` outside the automation lock."""
+    return bool(AutomationRun.objects.filter(pk=run.pk, **{f"{field}__isnull": True}).update(**{field: now}))
+
+
 def apply_event(data) -> tuple[AutomationRun, AutomationStep | None]:
     """Validate and apply one event. Raises :class:`EventError` on bad input."""
     event = validate_event(data)
@@ -127,6 +155,7 @@ def apply_event(data) -> tuple[AutomationRun, AutomationStep | None]:
         automation.save(update_fields=["last_event_at"])
 
         run = automation.runs.filter(run_id=event["run_id"]).first()
+        is_new = run is None
         if run is None:
             number = (automation.runs.aggregate(n=Max("number"))["n"] or 0) + 1
             run = AutomationRun(automation=automation, run_id=event["run_id"], number=number, started_at=at, last_event_at=at)
@@ -143,7 +172,9 @@ def apply_event(data) -> tuple[AutomationRun, AutomationStep | None]:
             run.ended_at = at
             if "message" in event:
                 run.message = _short(event["message"])
-        run.save()
+        # Never a full save of an existing run: it would write back the
+        # ``*_notified_at`` read before the checker claimed one.
+        run.save(update_fields=None if is_new else EVENT_RUN_FIELDS)
 
         if event["type"] == "step":
             step = _apply_step(run, event, at)
@@ -152,6 +183,18 @@ def apply_event(data) -> tuple[AutomationRun, AutomationStep | None]:
                 run.ended_at = run.ended_at or at
                 run.save(update_fields=["status", "ended_at"])
 
+        run.deadline_at = run_deadline(run)
+        run.save(update_fields=["deadline_at"])
+        send_start = is_new and _claim(run, "start_notified_at", now)
+        send_failure = run.status == RunStatus.FAILED and _claim(run, "failure_notified_at", now)
+
+    # After the commit, and never into the runner's response: notify swallows
+    # its own errors.
+    if send_start:
+        notify.run_started(run, step)
+    if send_failure:
+        notify.run_failed(run, step)
+    checker.wake(run.deadline_at)
     return run, step
 
 

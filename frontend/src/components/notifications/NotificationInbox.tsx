@@ -213,7 +213,7 @@ function PushToggle() {
       title={
         push.state === "denied"
           ? "Notifications are blocked in this browser's settings"
-          : "Phone/desktop alert when you're assigned a Todo task"
+          : "Phone/desktop alert when you're assigned a Todo task, a deadline nears, or an automation run starts or fails"
       }
     >
       {push.state === "on" ? (

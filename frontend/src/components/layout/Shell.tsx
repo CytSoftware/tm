@@ -7,12 +7,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CommandPalette } from "@/components/CommandPalette";
 import { GlobalShortcuts } from "@/components/GlobalShortcuts";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
-import { meKey, myTasksKey, toReviewKey } from "@/lib/query-keys";
+import { automationsKey, meKey, myTasksKey, toReviewKey } from "@/lib/query-keys";
 import { canOpen, fetchMe, hasModule, homeFor } from "@/lib/auth";
 import { ensureCsrfCookie } from "@/lib/api";
 import { connectNotificationSocket } from "@/lib/ws";
 import { usePalette } from "@/lib/palette";
-import type { Me } from "@/lib/types";
+import { AUTOMATION_VERBS, type Me } from "@/lib/types";
 import { useSidebar } from "@/lib/sidebar-state";
 import { TaskDialogProvider, useTaskDialog } from "@/lib/task-dialog";
 import { Button } from "@/components/ui/button";
@@ -149,6 +149,12 @@ export function Shell({ children }: { children: ReactNode }) {
         // socket of their own. Caveat: notify_task_event recipients default
         // to assignees, so a reviewer who isn't also an assignee gets no
         // notification and relies on the queries' 60s poll instead.
+        if (AUTOMATION_VERBS.includes(event.verb)) {
+          // A run started or failed: refresh the automation pages now
+          // rather than at their next poll.
+          queryClient.invalidateQueries({ queryKey: automationsKey() });
+          return;
+        }
         queryClient.invalidateQueries({ queryKey: myTasksKey() });
         queryClient.invalidateQueries({ queryKey: toReviewKey() });
       },

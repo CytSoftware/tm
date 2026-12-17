@@ -9,6 +9,8 @@
  * deleted — try to open it in the global task panel via `useTaskDialog`.
  * `openTaskByKey` already swallows 404s (task gone/deleted by someone
  * else), so this degrades gracefully to "board with project selected".
+ * An automation run notification has no task: it opens its deep link
+ * (`/automations/<name>?run=<n>&step=<step>`, the step panel open).
  */
 
 import { useRouter } from "next/navigation";
@@ -16,6 +18,9 @@ import {
   Bell,
   BellRing,
   CheckCircle2,
+  CircleHelp,
+  CirclePlay,
+  CircleX,
   Eye,
   type LucideIcon,
   MessageSquare,
@@ -27,10 +32,11 @@ import {
 
 import { formatDuration } from "@/components/task/TimeInColumn";
 import { cn } from "@/lib/utils";
+import { STATUS_ICON_COLOR } from "@/lib/automations";
 import { useActiveProject } from "@/lib/active-project";
 import { useTaskDialog } from "@/lib/task-dialog";
 import { useMarkNotificationRead } from "@/hooks/use-notifications";
-import type { Notification } from "@/lib/types";
+import { AUTOMATION_VERBS, type Notification } from "@/lib/types";
 
 export function NotificationRow({
   notification,
@@ -45,11 +51,17 @@ export function NotificationRow({
   const markRead = useMarkNotificationRead();
 
   const unread = notification.read_at === null;
-  const { Icon, text } = describeNotification(notification);
+  const { Icon, text, iconClassName } = describeNotification(notification);
   const when = formatDuration(notification.created_at);
 
   function handleClick() {
     if (unread) markRead.mutate(notification.id);
+    if (AUTOMATION_VERBS.includes(notification.verb)) {
+      const { url, automation } = notification.payload;
+      router.push(url ?? `/automations/${automation ?? ""}`);
+      onNavigated();
+      return;
+    }
     if (notification.project) setProjectId(notification.project.id);
     router.push("/board");
     // The task may have been deleted since — openTaskByKey swallows 404s,
@@ -77,7 +89,7 @@ export function NotificationRow({
         )}
         aria-hidden
       />
-      <Icon className="size-3.5 mt-0.5 shrink-0 text-muted-foreground" />
+      <Icon className={cn("size-3.5 mt-0.5 shrink-0 text-muted-foreground", iconClassName)} />
       <div className="min-w-0 flex-1">
         <p className="text-[12.5px] leading-snug text-foreground">{text}</p>
         <p className="text-[11px] text-muted-foreground/80 mt-0.5">
@@ -97,7 +109,9 @@ function dueIn(days: number): string {
 export function describeNotification(n: Notification): {
   Icon: LucideIcon;
   text: React.ReactNode;
+  iconClassName?: string;
 } {
+  if (AUTOMATION_VERBS.includes(n.verb)) return describeRun(n);
   const actorName = n.actor?.username ?? "System";
   const keyEl = <span className="font-mono text-[11.5px]">{n.task_key}</span>;
 
@@ -218,4 +232,32 @@ export function describeNotification(n: Notification): {
         ),
       };
   }
+}
+
+/** `run_started` / `run_failed`: "<b>name #4</b> failed · manual: message". */
+function describeRun(n: Notification): {
+  Icon: LucideIcon;
+  text: React.ReactNode;
+  iconClassName?: string;
+} {
+  const { automation, run, body, lost } = n.payload;
+  const [Icon, what, iconClassName] =
+    n.verb === "run_started"
+      ? [CirclePlay, "started", undefined]
+      : lost
+        ? [CircleHelp, "stopped reporting", STATUS_ICON_COLOR.lost]
+        : [CircleX, "failed", STATUS_ICON_COLOR.failed];
+  return {
+    Icon,
+    iconClassName,
+    text: (
+      <>
+        <strong className="font-medium">
+          <span className="font-mono text-[11.5px]">{automation}</span> #{run}
+        </strong>{" "}
+        {what}
+        {body && <span className="text-muted-foreground"> · {body}</span>}
+      </>
+    ),
+  };
 }

@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { StageGrid } from "@/components/automations/StageGrid";
-import { StepSheet, type StepSelection } from "@/components/automations/StepSheet";
+import { StepSheet } from "@/components/automations/StepSheet";
 import { StatusLegend } from "@/components/automations/status";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
@@ -19,8 +19,14 @@ const POLL_MS = 15_000;
 
 export default function AutomationPage() {
   const { name } = useParams<{ name: string }>();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [limit, setLimit] = useState(PAGE);
-  const [selected, setSelected] = useState<StepSelection | null>(null);
+  // The open step lives in the URL (`?run=4&step=manual`), so a notification
+  // can link straight to it and a reload keeps it open.
+  const runParam = Number(searchParams.get("run")) || null;
+  const stepParam = searchParams.get("step");
 
   const runs = useQuery({
     queryKey: automationRunsKey(name, limit),
@@ -33,6 +39,24 @@ export default function AutomationPage() {
   const results = useMemo(() => runs.data?.results ?? [], [runs.data]);
   const columns = useMemo(() => stageColumns(results), [results]);
   const notFound = runs.isError && (runs.error as { status?: number }).status === 404;
+
+  const selectedRun = runParam === null ? undefined : results.find((run) => run.number === runParam);
+  // `?run=` without `step` (a run that had no step yet when it notified):
+  // its latest step, if it has one by now.
+  const selectedStep = selectedRun && (stepParam ? selectedRun.steps.find((step) => step.name === stepParam) : selectedRun.steps.at(-1));
+  const selected = selectedRun && selectedStep ? { run: selectedRun, step: selectedStep } : null;
+  // A linked run older than the loaded page: load down to it (runs are
+  // numbered 1, 2, 3… and listed newest first).
+  const newest = results[0]?.number;
+  if (runParam !== null && !selectedRun && newest !== undefined && runs.data && runs.data.count > results.length && runParam < newest) {
+    const needed = newest - runParam + 1;
+    if (needed > limit) setLimit(Math.ceil(needed / PAGE) * PAGE);
+  }
+
+  function select(run: number | null, step?: string) {
+    const query = run === null ? "" : `?${new URLSearchParams({ run: String(run), ...(step ? { step } : {}) })}`;
+    router.replace(`${pathname}${query}`, { scroll: false });
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -76,7 +100,7 @@ export default function AutomationPage() {
             columns={columns}
             now={runs.dataUpdatedAt}
             selectedId={selected?.step.id ?? null}
-            onSelect={(step, run) => setSelected({ step, run })}
+            onSelect={(step, run) => select(run.number, step.name)}
             footer={
               runs.data && runs.data.count > results.length ? (
                 <Button size="sm" variant="outline" disabled={runs.isFetching} onClick={() => setLimit((n) => n + PAGE)}>
@@ -87,7 +111,7 @@ export default function AutomationPage() {
           />
         )}
       </main>
-      <StepSheet selection={selected} onClose={() => setSelected(null)} />
+      <StepSheet selection={selected} onClose={() => select(null)} />
     </div>
   );
 }

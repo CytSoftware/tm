@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  Bell,
   Columns3,
   FolderKanban,
   Grid2X2,
@@ -41,6 +42,12 @@ const SETTINGS_NAV = [
     label: "Quick actions",
     description: "Personal sidebar shortcuts",
     icon: Zap,
+  },
+  {
+    href: "/settings/notifications",
+    label: "Notifications",
+    description: "Automation runs you hear about",
+    icon: Bell,
   },
   {
     href: "/settings/columns",
